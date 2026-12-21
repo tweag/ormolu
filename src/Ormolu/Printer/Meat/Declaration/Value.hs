@@ -40,6 +40,7 @@ import GHC.Types.SourceText
 import GHC.Types.SrcLoc
 import Language.Haskell.Syntax.Basic
 import Ormolu.Printer.Combinators
+import Ormolu.Printer.Comments (spitPrecedingCommentsWhen)
 import Ormolu.Printer.Meat.Common
 import {-# SOURCE #-} Ormolu.Printer.Meat.Declaration
 import {-# SOURCE #-} Ormolu.Printer.Meat.Declaration.OpTree
@@ -527,15 +528,15 @@ p_bindStmt placer render larrow p f = do
 
   switchLayout [patLoc, bodyLoc] $
     if useLeadingLarrow
-      then placeLeadingLarrow bodyLoc body
+      then placeLeadingLarrow larrow bodyLoc body
       else do
         space
         txt "<-"
         placeHanging placement body
 
 -- | Place a bind body on a new line after a leading @<-@.
-placeLeadingLarrow :: SrcSpan -> R () -> R ()
-placeLeadingLarrow bodyLoc body = do
+placeLeadingLarrow :: EpUniToken "<-" "←" -> SrcSpan -> R () -> R ()
+placeLeadingLarrow larrow bodyLoc body = do
   breakpoint
   inci $ do
     printCommentsBeforeBody
@@ -543,11 +544,14 @@ placeLeadingLarrow bodyLoc body = do
     space
     body
   where
+    -- Comments written before the arrow are attached to the body; keep
+    -- those that were before the arrow in front of it.
     printCommentsBeforeBody :: R ()
-    printCommentsBeforeBody = located (L bodyStart ()) pure
-
-    bodyStart :: SrcSpan
-    bodyStart = srcLocSpan $ srcSpanStart bodyLoc
+    printCommentsBeforeBody = case (bodyLoc, larrow) of
+      (RealSrcSpan body_ _, EpUniTok larrowLoc _)
+        | RealSrcSpan larrow_ _ <- getHasLoc larrowLoc ->
+            spitPrecedingCommentsWhen ((<= realSrcSpanStart larrow_) . realSrcSpanEnd) body_ larrow_
+      _ -> pure ()
 
 p_stmts ::
   ( Anno [LStmt GhcPs (XRec GhcPs body)] ~ SrcSpanAnnLW,
