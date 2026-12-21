@@ -27,7 +27,7 @@ module Ormolu.Comments.Anchor
     AnchorMap,
     mkAnchorMap,
     noComments,
-    claimBefore,
+    claimBeforeWhen,
     commentsBefore,
     claimTrailing,
     claimRemaining,
@@ -264,11 +264,22 @@ commentsBefore :: RealSrcSpan -> AnchorMap -> [LComment]
 commentsBefore spn = Map.findWithDefault [] spn . amBefore
 
 -- | Claim the comments that go before the element with the given span.
-claimBefore :: RealSrcSpan -> AnchorMap -> ([LComment], AnchorMap)
-claimBefore spn am =
+-- Claim only the leading run of comments that satisfy the predicate
+-- and leave the rest for the element itself.
+claimBeforeWhen ::
+  (LComment -> Bool) ->
+  RealSrcSpan ->
+  AnchorMap ->
+  ([LComment], AnchorMap)
+claimBeforeWhen p spn am =
   case Map.lookup spn (amBefore am) of
     Nothing -> ([], am)
-    Just cs -> (cs, am {amBefore = Map.delete spn (amBefore am)})
+    Just cs ->
+      let (taken, kept) = span p cs
+          updateBefore
+            | null kept = Map.delete spn
+            | otherwise = Map.insert spn kept
+       in (taken, am {amBefore = updateBefore (amBefore am)})
 
 -- | Claim the comments that go after the element with the given span.
 claimTrailing :: RealSrcSpan -> AnchorMap -> ([LComment], AnchorMap)

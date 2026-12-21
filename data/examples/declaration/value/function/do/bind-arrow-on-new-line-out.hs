@@ -21,3 +21,10 @@ main = do
     Int
     -- comment
     <- foo
+  p :: Int
+    -- comment
+    <- foo
+  r ::
+    Int
+    -- comment
+    <- foo

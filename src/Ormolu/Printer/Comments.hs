@@ -5,6 +5,7 @@
 -- "Ormolu.Printer.Combinators" unless you know what you are doing.
 module Ormolu.Printer.Comments
   ( spitPrecedingComments,
+    spitPrecedingCommentsWhen,
     spitFollowingComments,
     spitRemainingComments,
     spitCommentNow,
@@ -30,14 +31,27 @@ spitPrecedingComments ::
   -- | Span of the element to attach comments to
   RealSrcSpan ->
   R ()
-spitPrecedingComments ref = do
-  comments <- withAnchorMap (claimBefore ref)
+spitPrecedingComments ref = spitPrecedingCommentsWhen (const True) ref ref
+
+-- | Like 'spitPrecedingComments', but output only the leading run of
+-- comments whose span satisfies the predicate; the rest stay attached to
+-- the element.
+spitPrecedingCommentsWhen ::
+  (RealSrcSpan -> Bool) ->
+  -- | Span of the element to attach comments to
+  RealSrcSpan ->
+  -- | Span of the thing printed right after the comments, used to decide
+  -- whether a blank line is needed before it
+  RealSrcSpan ->
+  R ()
+spitPrecedingCommentsWhen p ref next = do
+  comments <- withAnchorMap (claimBeforeWhen (\(L l _) -> p l) ref)
   forM_ comments (spitPrecedingComment ref)
   unless (null comments) $ do
     lastEmitted <- getLastEmitted
     -- Insert a blank line between the preceding comments and the thing
     -- after them if there was a blank line in the input.
-    when (needsNewlineBefore ref lastEmitted) newline
+    when (needsNewlineBefore next lastEmitted) newline
 
 -- | Output all comments following an element at the given location.
 spitFollowingComments ::
