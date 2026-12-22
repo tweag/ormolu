@@ -11,6 +11,11 @@ issue](https://github.com/commercialhaskell/stackage/issues/8111)
 
 * Fixed printing of single line export lists with inlined Haddock comments.
 
+* Data declarations written on one line are now laid out on several lines
+  when one of their constructors has a Haddock that ends its line, such as
+  `data A = {- | x -} A Int | B`. Formatting used to be not idempotent in
+  this case. [Issue 1228](https://github.com/tweag/ormolu/issues/1228).
+
 ## Ormolu 0.9.0.0
 
 * Comments are now attached to the syntax tree by position, before anything
