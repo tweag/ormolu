@@ -18,7 +18,7 @@ import Data.Choice (Choice, pattern Is, pattern Isn't, pattern With)
 import Data.Choice qualified as Choice
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NE
-import Data.Maybe (isJust, isNothing, mapMaybe, maybeToList)
+import Data.Maybe (isJust, isNothing, maybeToList)
 import GHC.Hs
 import GHC.Types.Fixity
 import GHC.Types.ForeignCall
@@ -88,17 +88,23 @@ p_dataDecl style name tyVars getTyVarLoc p_tyVar fixity HsDataDefn {..} = do
         NewTypeCon a -> [a]
         DataTypeCons _ as -> as
       gadt = isJust dd_kindSig || any (isGadt . unLoc) dd_cons'
+  -- A Haddock that ends its line breaks up a declaration that was written on
+  -- one line, so everything around it has to be laid out on several lines
+  -- too. Otherwise formatting the result again would move things around.
+  haddocksEndLine <- consHaveLineEndingHaddocks dd_cons'
+  let multiLineIfHaddocks =
+        if haddocksEndLine then enterLayout MultiLine else id
   case dd_cons' of
     [] -> pure ()
     first_dd_cons : _ ->
       if gadt
-        then inci $ do
+        then multiLineIfHaddocks . inci $ do
           switchLayout declHeaderSpans $ do
             breakpoint
             txt "where"
           breakpoint
           sepSemi (located' (p_conDecl (Isn't #singleRecCon))) dd_cons'
-        else switchLayout (getLocA name : (getLocA <$> dd_cons')) . inci $ do
+        else switchLayout (getLocA name : (getLocA <$> dd_cons')) . multiLineIfHaddocks . inci $ do
           let singleRecCon =
                 case dd_cons' of
                   [L _ ConDeclH98 {con_args = RecCon {}}] -> Is #singleRecCon
@@ -110,29 +116,18 @@ p_dataDecl style name tyVars getTyVarLoc p_tyVar fixity HsDataDefn {..} = do
               conDeclConsSpans = \case
                 ConDeclGADT {..} -> getLocA <$> con_names
                 ConDeclH98 {..} -> getLocA con_name :| []
-          -- A constructor documented with @--@ lines cannot share a line
-          -- with anything. One documented with @{- | … -}@ can, so it is
-          -- laid out as though it were undocumented.
-          lineHaddocks <- consHaveLineHaddocks dd_cons'
-          if lineHaddocks
-            then newline
-            else
-              if Choice.isTrue singleRecCon && compactLayoutAroundEquals
-                then space
-                else breakpoint
+          if Choice.isTrue singleRecCon && compactLayoutAroundEquals && not haddocksEndLine
+            then space
+            else breakpoint
           txt "="
           space
-          layout <- getLayout
-          let s =
-                if layout == MultiLine || hasHaddocks dd_cons'
-                  then newline >> txt "|" >> space
-                  else space >> txt "|" >> space
+          let s = breakpoint >> txt "|" >> space
               sitcc' =
-                if hasHaddocks dd_cons' || Choice.isFalse singleRecCon
+                if haddocksEndLine || Choice.isFalse singleRecCon
                   then sitcc
                   else id
           sep s (sitcc' . located' (p_conDecl singleRecCon)) dd_cons'
-  unless (null dd_derivs) breakpoint
+  unless (null dd_derivs) $ multiLineIfHaddocks breakpoint
   inci $ sep newline (located' p_hsDerivingClause) dd_derivs
 
 p_conDecl :: Choice "singleRecCon" -> ConDecl GhcPs -> R ()
@@ -320,36 +315,29 @@ p_hsDerivingClause HsDerivingClause {..} = multiLineIfDocumented deriv_clause_ty
 ----------------------------------------------------------------------------
 -- Helpers
 
--- | Do any of these constructors print a Haddock as @--@ lines where it
--- would share a line with the rest of the declaration?
+-- | Does printing any of these constructors end a line with a Haddock?
 --
--- Only the constructor's own Haddock and the docs on its prefix arguments
--- count. A record constructor lays its fields out over several lines
--- anyway, so documenting one of them says nothing about how the @=@ and the
+-- The constructor's own Haddock always goes on the lines above it. The ones
+-- inside of a prefix constructor or a GADT signature end the line only when
+-- they are printed as @--@ lines; a @{- | … -}@ can share the line with what
+-- it documents.
+--
+-- A record constructor lays its fields out over several lines anyway, so
+-- documenting one of them says nothing about how the @=@ and the
 -- constructor name should be arranged.
-consHaveLineHaddocks :: [LConDecl GhcPs] -> R Bool
-consHaveLineHaddocks = fmap or . traverse (f . unLoc)
+consHaveLineEndingHaddocks :: [LConDecl GhcPs] -> R Bool
+consHaveLineEndingHaddocks = fmap or . traverse (f . unLoc)
   where
-    f ConDeclH98 {..} =
-      hasLineHaddocks $
-        maybeToList con_doc <> case con_args of
-          PrefixCon xs -> mapMaybe cdf_doc xs
-          _ -> []
-    f _ = pure False
+    f = \case
+      ConDeclGADT {..}
+        | isJust con_doc -> pure True
+        | otherwise -> hasLineHaddocks (con_g_args, con_res_ty)
+      ConDeclH98 {..}
+        | isJust con_doc -> pure True
+        | PrefixCon xs <- con_args -> hasLineHaddocks xs
+        | otherwise -> pure False
 
 isInfix :: LexicalFixity -> Bool
 isInfix = \case
   Infix -> True
   Prefix -> False
-
-hasHaddocks :: [LConDecl GhcPs] -> Bool
-hasHaddocks = any (f . unLoc)
-  where
-    f ConDeclH98 {..} =
-      isJust con_doc || case con_args of
-        PrefixCon xs -> conArgsHaveHaddocks xs
-        _ -> False
-    f _ = False
-
-conArgsHaveHaddocks :: [HsConDeclField GhcPs] -> Bool
-conArgsHaveHaddocks = any (isJust . cdf_doc)
